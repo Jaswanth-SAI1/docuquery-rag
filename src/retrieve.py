@@ -1,7 +1,8 @@
+import time
 import numpy as np
 from dotenv import load_dotenv
 from google import genai
-from src.ingest import extract_pages, chunk_pages
+from google.genai import errors
 
 load_dotenv()
 client = genai.Client()
@@ -10,19 +11,33 @@ EMBED_MODEL = "gemini-embedding-001"
 
 
 def get_embeddings(texts: list[str], batch_size: int = 50) -> np.ndarray:
-    """Convert a list of text strings into a 2D NumPy array of embeddings."""
+    """Convert text strings into a 2D NumPy array of embeddings with 429 retry handling."""
     all_vectors = []
-    for i in range(0, len(texts), batch_size):
+    total_batches = (len(texts) + batch_size - 1) // batch_size
+
+    for batch_idx, i in enumerate(range(0, len(texts), batch_size), start=1):
         batch = texts[i : i + batch_size]
-        response = client.models.embed_content(
-            model=EMBED_MODEL,
-            contents=batch,
-        )
-        for emb in response.embeddings:
-            all_vectors.append(emb.values)
+
+        for attempt in range(5):
+            try:
+                response = client.models.embed_content(
+                    model=EMBED_MODEL,
+                    contents=batch,
+                )
+                all_vectors.extend(emb.values for emb in response.embeddings)
+                break
+            except errors.APIError as e:
+                if e.code == 429 and attempt < 4:
+                    wait_seconds = 35 * (attempt + 1)
+                    print(
+                        f"Rate limit (429) on batch {batch_idx}/{total_batches}. "
+                        f"Waiting {wait_seconds}s before retrying..."
+                    )
+                    time.sleep(wait_seconds)
+                else:
+                    raise
 
     return np.array(all_vectors, dtype=np.float32)
-
 
 def cosine_similarity(vec_a: np.ndarray, vec_b: np.ndarray) -> float:
     """Compute cosine similarity between two 1D vectors."""
