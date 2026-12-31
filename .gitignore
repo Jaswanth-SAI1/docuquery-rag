@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 data/*.pdf
 cache/
+qdrant_db/
